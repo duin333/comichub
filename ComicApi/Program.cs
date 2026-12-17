@@ -53,6 +53,7 @@ builder.Services.AddHttpClient<ILlmClient, OpenRouterClient>(client =>
 
 builder.Services.AddScoped<IChatRepository, ChatRepository>();
 builder.Services.AddScoped<IChatService, ChatService>();
+builder.Services.AddSingleton<ChatReplyCache>();
 
 builder.Services.AddAppRateLimiting(builder.Configuration);
 

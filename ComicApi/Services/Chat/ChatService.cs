@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using ComicApi.DTOs.Chat;
@@ -39,12 +41,16 @@ public class ChatService : IChatService
 
     private readonly IChatRepository _repo;
     private readonly ILlmClient _llm;
+    private readonly ICatalogCache _cache;
+    private readonly ChatReplyCache _replies;
     private readonly ILogger<ChatService> _logger;
 
-    public ChatService(IChatRepository repo, ILlmClient llm, ILogger<ChatService> logger)
+    public ChatService(IChatRepository repo, ILlmClient llm, ICatalogCache cache, ChatReplyCache replies, ILogger<ChatService> logger)
     {
         _repo = repo;
         _llm = llm;
+        _cache = cache;
+        _replies = replies;
         _logger = logger;
     }
 
@@ -61,7 +67,7 @@ public class ChatService : IChatService
     {
         message = message.Trim();
 
-        var catalog = await _repo.GetCatalogAsync();
+        var catalog = await _cache.GetOrCreateAsync("chat:catalog", _repo.GetCatalogAsync);
         if (catalog.Count == 0)
             return Build(ChatIntent.General, "Website chưa có truyện nào để mình tư vấn.", Array.Empty<ChatComicInfo>());
 
@@ -89,12 +95,13 @@ public class ChatService : IChatService
                 : catalog.OrderByDescending(c => c.UpdatedAt))
             .Take(MaxCandidates).ToList();
 
-        var plan = new Plan(intent, PromptBuilder.ForComics(intent, top), top, top, ForceCards: true,
-            FallbackReply: intent == ChatIntent.Hot
-                ? "Đây là các truyện đang được xem nhiều nhất:"
-                : "Đây là các truyện mới cập nhật gần đây:");
-
-        return RunAsync(plan, message, ct);
+        var heading = intent == ChatIntent.Hot
+            ? "Đây là các truyện đang được xem nhiều nhất:"
+            : "Đây là các truyện mới cập nhật gần đây:";
+        var lines = top.Select(c => intent == ChatIntent.Hot
+            ? $"• {c.Title} · {c.ViewCount:N0} lượt xem"
+            : $"• {c.Title} · {c.UpdatedAt:dd/MM/yyyy}");
+        return Task.FromResult(Build(intent, heading + "\n" + string.Join("\n", lines), top));
     }
 
     private Task<ChatResponse> SuggestAsync(
@@ -136,9 +143,19 @@ public class ChatService : IChatService
         }
 
         var candidates = ranked.Take(MaxCandidates).Select(x => x.Comic).ToList();
+        // Yêu cầu theo thể loại hoặc truyện tương tự đã có kết quả xếp hạng rõ ràng.
+        if (genres.Count > 0 && tokens.Count == 0)
+        {
+            var cards = candidates.Take(3).ToList();
+            var names = string.Join(", ", cards.Select(c => c.Title));
+            return Task.FromResult(Build(ChatIntent.Suggest,
+                $"Bạn có thể thử {names}. Các truyện này có thể loại phù hợp với yêu cầu của bạn.", cards));
+        }
+
         var plan = new Plan(ChatIntent.Suggest, PromptBuilder.ForComics(ChatIntent.Suggest, candidates),
             candidates, candidates.Take(3).ToList(), ForceCards: false,
-            FallbackReply: "Mình chưa phân tích kỹ được lúc này, đây là vài truyện có thể hợp với bạn:");
+            FallbackReply: "Dựa trên dữ liệu tìm kiếm, bạn có thể thử " +
+                string.Join(", ", candidates.Take(3).Select(c => c.Title)) + ".");
 
         return RunAsync(plan, message, ct);
     }
@@ -209,7 +226,24 @@ public class ChatService : IChatService
     {
         try
         {
-            var raw = await _llm.GenerateAsync(plan.SystemPrompt, userMessage, json: true, ct: ct);
+            // Chỉ tái sử dụng khi câu hỏi và dữ liệu đầu vào giống nhau.
+            // Bình luận thay đổi thường xuyên nên luôn lấy câu trả lời mới.
+            Task<string> Generate() => _llm.GenerateAsync(plan.SystemPrompt, userMessage, json: true, ct: ct);
+            string raw;
+            if (plan.Intent == ChatIntent.CommentSummary)
+            {
+                raw = await Generate();
+            }
+            else
+            {
+                var input = JsonSerializer.Serialize(new[] { plan.SystemPrompt, userMessage });
+                var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(input)));
+                if (!_replies.TryGet(hash, out raw))
+                {
+                    raw = await Generate();
+                    _replies.Set(hash, raw);
+                }
+            }
             var (reply, ids) = ParseModelOutput(raw);
 
             if (string.IsNullOrWhiteSpace(reply)) return Fallback(plan);
@@ -234,9 +268,9 @@ public class ChatService : IChatService
 
             return Build(plan.Intent, reply.Trim(), cards);
         }
-        catch (LlmException ex) when (ex.StatusCode != 500)   // 500 = thiếu cấu hình, để lỗi nổi lên cho dev thấy
+        catch (LlmException ex)
         {
-            _logger.LogWarning("AI lỗi {Status}: {Message} | {Detail}", ex.StatusCode, ex.Message, ex.Detail);
+            _logger.LogWarning("AI lỗi {Status}: {Message}", ex.StatusCode, ex.Message);
 
             // Dự phòng: AI lỗi (hết hạn mức, timeout...) vẫn trả lời bằng dữ liệu có sẵn
             var prefix = ex.StatusCode == 429 ? "Chatbot AI đang quá tải nên mình trả lời tạm bằng dữ liệu có sẵn. " : "";
