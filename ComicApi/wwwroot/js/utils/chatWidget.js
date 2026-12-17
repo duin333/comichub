@@ -149,17 +149,22 @@
     setBusy(true);
     push('user', text);
     const typing = addBubble('bot typing', 'Đang suy nghĩ...');
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 12000);
 
     try {
-      const res = await Api.post('/api/Chat', { message: text });
+      const res = await Api.post('/api/Chat', { message: text }, controller.signal);
       typing.remove();
       push('bot', res.reply, res.comics);
     } catch (err) {
       typing.remove();
-      push('bot', err.status === 429
+      push('bot', controller.signal.aborted
+        ? 'Kết nối đang chậm. Bạn thử gửi lại câu hỏi nhé.'
+        : err.status === 429
         ? 'Bạn hỏi hơi nhanh, vui lòng chờ một chút rồi hỏi tiếp nhé.'
         : 'Xin lỗi, chatbot đang gặp sự cố: ' + err.message);
     } finally {
+      clearTimeout(timeout);
       setBusy(false);
       input.focus();
     }

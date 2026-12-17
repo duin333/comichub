@@ -20,7 +20,7 @@ const Api = (() => {
         return 'Có lỗi xảy ra, vui lòng thử lại';
     }
 
-    async function request(method, url, body) {
+    async function request(method, url, body, signal) {
         const headers = {};
         const token = Auth.getToken();
         if (token) headers['Authorization'] = 'Bearer ' + token;   // tự gắn token
@@ -35,7 +35,7 @@ const Api = (() => {
 
         let res;
         try {
-            res = await fetch(url, { method, headers, body: payload });
+            res = await fetch(url, { method, headers, body: payload, signal });
         } catch {
             throw new ApiError(0, 'Không kết nối được máy chủ');
         }
@@ -71,7 +71,7 @@ const Api = (() => {
 
     return {
         get: url => request('GET', url),
-        post: (url, body) => request('POST', url, body),
+        post: (url, body, signal) => request('POST', url, body, signal),
         put: (url, body) => request('PUT', url, body),
         patch: (url, body) => request('PATCH', url, body),
         del: url => request('DELETE', url),

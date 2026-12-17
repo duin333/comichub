@@ -19,17 +19,19 @@
 
     // Hàng nút: Chương trước | danh sách chương | Chương sau
     function controlsHtml(ch) {
+        const prevLabel = '<span class="chapter-label-full">← Chương trước</span><span class="chapter-label-short">← Trước</span>';
+        const nextLabel = '<span class="chapter-label-full">Chương sau →</span><span class="chapter-label-short">Sau →</span>';
         const prev = ch.prevChapterId
-            ? `<a class="btn btn-warning" href="reader.html?id=${ch.prevChapterId}">← Chương trước</a>`
-            : '<span class="btn btn-secondary disabled">← Chương trước</span>';
+            ? `<a class="btn btn-warning" aria-label="Chương trước" href="reader.html?id=${ch.prevChapterId}">${prevLabel}</a>`
+            : `<span class="btn btn-secondary disabled" aria-disabled="true">${prevLabel}</span>`;
         const next = ch.nextChapterId
-            ? `<a class="btn btn-warning" href="reader.html?id=${ch.nextChapterId}">Chương sau →</a>`
-            : '<span class="btn btn-secondary disabled">Chương sau →</span>';
+            ? `<a class="btn btn-warning" aria-label="Chương sau" href="reader.html?id=${ch.nextChapterId}">${nextLabel}</a>`
+            : `<span class="btn btn-secondary disabled" aria-disabled="true">${nextLabel}</span>`;
 
         return `
-      <div class="d-flex gap-2 justify-content-center align-items-center flex-wrap my-3">
+      <div class="reader-controls my-3">
         ${prev}
-        <select class="form-select w-auto chapter-select" style="max-width: 260px">
+        <select class="form-select chapter-select" aria-label="Chọn chương">
           <option value="${ch.id}">${UI.escapeHtml(UI.chapterLabel(ch))}</option>
         </select>
         ${next}
