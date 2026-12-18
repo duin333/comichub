@@ -1,5 +1,7 @@
 # AGENTS.md — ComicHub (đồ án web truyện tranh)
 
+> Cập nhật 18/12/2026: xử lý ảnh đã chuyển sang Magick.NET-Q8-AnyCPU 15.1.2 (Apache-2.0), không dùng ImageSharp hoặc key Six Labors. Giữ profile/kích thước, WebP/JPEG, thumbnail, xoay EXIF, bỏ metadata và giới hạn upload. Chạy `dotnet run --project ComicApi.ImageTests -c Release` để kiểm tra. Các ghi chú ImageSharp ở dưới là lịch sử cũ.
+
 ## 1. Mục đích
 ComicHub là web đọc truyện tranh (đồ án môn học, một sinh viên làm). Ba vai trò: **khách** (đọc), **người đọc** (theo dõi, lịch sử, bình luận/trả lời/thích, đánh giá sao, chatbot AI), **admin** (quản lý truyện, chương, thể loại, người dùng, bình luận).
 Người dùng giao tiếp bằng tiếng Việt, thích làm từng bước có bảng kiểm tra. Đã quyết định dừng ở mức đủ để báo cáo (mục 7).

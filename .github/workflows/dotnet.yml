@@ -28,3 +28,6 @@ jobs:
 
       - name: Run tests
         run: dotnet test ComicApi.sln --no-build --configuration Release
+
+      - name: Verify image upload and compression
+        run: dotnet run --project ComicApi.ImageTests --no-build --configuration Release

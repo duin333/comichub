@@ -1,8 +1,4 @@
-﻿using SixLabors.ImageSharp;
-using SixLabors.ImageSharp.Formats;
-using SixLabors.ImageSharp.Formats.Jpeg;
-using SixLabors.ImageSharp.Formats.Webp;
-using SixLabors.ImageSharp.Processing;
+using ImageMagick;
 
 namespace ComicApi.Services;
 
@@ -25,7 +21,7 @@ public static class ImageOptimizer
     // WebP chỉ cho phép tối đa 16 383 điểm ảnh mỗi cạnh; trang quá dài (webtoon) sẽ lưu JPEG thay thế
     private const int WebpMaxSide = 16_383;
 
-    // Phát hiện ảnh bị cắt dở (tải lên chưa xong, file hỏng). ImageSharp giải mã "nới lỏng": đọc được đến đâu lấy đến đó,
+    // Phát hiện ảnh bị cắt dở (tải lên chưa xong, file hỏng). Một số bộ giải mã đọc được đến đâu lấy đến đó,
     // nên không kiểm tra thì ảnh dở dang (nửa dưới xám) vẫn được lưu như ảnh thật
     public static bool LooksComplete(ReadOnlySpan<byte> d)
     {
@@ -61,16 +57,24 @@ public static class ImageOptimizer
             if (!LooksComplete(all))
                 throw new InvalidUploadException("Ảnh bị cắt dở hoặc hỏng (tải lên chưa đầy đủ)");
 
-            input.Position = 0;
-            var info = await Image.IdentifyAsync(input);                    // chỉ đọc phần đầu file
+            // Chỉ đọc các định dạng upload đã hỗ trợ và lấy khung đầu của ảnh động.
+            var settings = new MagickReadSettings { FrameIndex = 0, FrameCount = 1 };
+            settings.Format = all[0] switch
+            {
+                0xFF => MagickFormat.Jpeg,
+                0x89 => MagickFormat.Png,
+                0x47 => MagickFormat.Gif,
+                _ => MagickFormat.WebP
+            };
+            using var info = new MagickImage();
+            info.Ping(all, settings);                                     // đọc kích thước trước khi giải nén điểm ảnh
             if (info.Width > MaxSide || info.Height > MaxSide || (long)info.Width * info.Height > MaxPixels)
                 throw new InvalidUploadException(
                     $"Ảnh quá lớn ({info.Width} x {info.Height} điểm ảnh), tối đa {MaxPixels / 1_000_000} triệu điểm ảnh");
 
-            input.Position = 0;
-            // MaxFrames = 1: ảnh động (GIF, WebP) chỉ lấy khung hình đầu tiên
-            using var image = await Image.LoadAsync(new DecoderOptions { MaxFrames = 1 }, input);
-            image.Mutate(x => x.AutoOrient());                              // xoay đúng chiều theo thông tin chụp (EXIF)
+            using var image = new MagickImage(all, settings);
+            image.AutoOrient();                                          // xoay đúng chiều trước khi bỏ EXIF
+            image.Strip();                                               // bỏ EXIF/GPS và các profile của file gốc
 
             var results = new List<OptimizedImage>();
             foreach (var p in profiles)
@@ -81,27 +85,26 @@ public static class ImageOptimizer
                 var w = Math.Max(1, (int)Math.Round(image.Width * scale));
                 var h = Math.Max(1, (int)Math.Round(image.Height * scale));
 
-                using var copy = image.Clone(ctx =>
+                using var copy = image.Clone();
+                if (w != image.Width || h != image.Height)
                 {
-                    if (w != image.Width || h != image.Height) ctx.Resize(w, h, KnownResamplers.Lanczos3);
-                });
+                    copy.FilterType = FilterType.Lanczos;
+                    copy.Resize(new MagickGeometry((uint)w, (uint)h) { IgnoreAspectRatio = true });
+                }
 
                 using var ms = new MemoryStream();
                 string ext;
                 if (w > WebpMaxSide || h > WebpMaxSide)
                 {
-                    await copy.SaveAsJpegAsync(ms, new JpegEncoder { Quality = 85, SkipMetadata = true });
+                    copy.Quality = 85;
+                    copy.Write(ms, MagickFormat.Jpeg);
                     ext = ".jpg";
                 }
                 else
                 {
-                    // SkipMetadata: bỏ EXIF (vị trí GPS, tên máy ảnh...) để không lộ thông tin riêng tư của người tải lên
-                    await copy.SaveAsWebpAsync(ms, new WebpEncoder
-                    {
-                        Quality = p.Quality,
-                        FileFormat = WebpFileFormatType.Lossy,
-                        SkipMetadata = true
-                    });
+                    copy.Quality = (uint)p.Quality;
+                    copy.Settings.SetDefine(MagickFormat.WebP, "lossless", false);
+                    copy.Write(ms, MagickFormat.WebP);
                     ext = ".webp";
                 }
 
